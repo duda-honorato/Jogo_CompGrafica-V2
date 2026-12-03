@@ -29,6 +29,7 @@ public class Objeto {
 		case ARVORE:       raio = 0.50f * escala; break;
 		case PEDRA_GRANDE: raio = 1.00f * escala; break;
 		case PEDRA_SOLTA:  raio = 0.50f * escala; break;
+		case ARBUSTO:      raio = 0.90f * escala; break;
 		default:           raio = 0;
 		}
 		assentaNoChao();
@@ -36,7 +37,7 @@ public class Objeto {
 
 	/** Não dá para atravessar: árvores e pedras. (arbusto e moeda: passa por dentro) */
 	public boolean bloqueia() {
-		return tipo == Tipo.PINHEIRO || tipo == Tipo.ARVORE
+		return tipo == Tipo.PINHEIRO || tipo == Tipo.ARVORE || tipo == Tipo.ARBUSTO
 			|| tipo == Tipo.PEDRA_GRANDE || tipo == Tipo.PEDRA_SOLTA;
 	}
 

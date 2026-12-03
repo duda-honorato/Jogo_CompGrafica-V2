@@ -33,7 +33,7 @@ import render.Renderizador;
  *             Ceu             imagem do céu no mundo novo
  *   shaders/  ShaderProgram   (da aula) + Shader (uniforms)
  *   util/     Mat4            matrizes feitas à mão
- *             TextureLoader   (da aula) imagem -> textura
+ *             v   (da aula) imagem -> textura
  *             TextoHUD        frase -> textura (contador)
  */
 public class Main {
