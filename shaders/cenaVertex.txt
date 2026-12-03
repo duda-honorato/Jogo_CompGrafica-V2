@@ -1,0 +1,62 @@
+#version 330 core
+
+// Shader da cena: ogro (MD2 animado), chão/morros e objetos (árvores, pedras, moedas).
+in vec3 position;   // att 0  posição no frame ATUAL
+in vec3 cor;        // att 1
+in vec3 normal;     // att 2  normal no frame ATUAL
+in vec2 textuv;     // att 3
+in vec3 position2;  // att 4  posição no PRÓXIMO frame
+in vec3 normal2;    // att 5  normal no PRÓXIMO frame
+
+uniform mat4 model;
+uniform mat4 view;
+uniform mat4 projection;
+
+// 0 = mostra só o frame atual, 1 = só o próximo, 0.5 = metade do caminho.
+// É a INTERPOLAÇÃO dos keyframes do MD2 feita na GPU.
+// (no chão interp = 0, então position2/normal2 são ignorados)
+uniform float interp;
+
+// 1 = este desenho é o TERRENO: a altura (y) de cada vértice vem da função altura()
+uniform int terreno;
+
+// clareira plana em volta do triângulo (igual ao Terreno.java)
+const vec2  CLAREIRA       = vec2(0.0, -72.0);
+const float CLAREIRA_RAIO  = 12.0;
+const float CLAREIRA_SUAVE = 35.0;
+
+// MESMA fórmula do Terreno.java (morros = soma de senos)
+float altura(vec2 p){
+	float h = 3.0 * sin(p.x * 0.031) * cos(p.y * 0.027)
+	        + 1.6 * sin(p.x * 0.067 + p.y * 0.051 + 1.3)
+	        + 0.8 * sin(p.x * 0.13 - p.y * 0.11 + 2.1) * cos(p.y * 0.09);
+	return h * smoothstep(CLAREIRA_RAIO, CLAREIRA_SUAVE, length(p - CLAREIRA));
+}
+
+out vec3 posMundo;   // posição no espaço do MUNDO (para as luzes)
+out vec3 normMundo;
+out vec2 uv;
+out vec3 corVert;    // cor do vértice (árvores/pedras/moeda)
+
+void main(void){
+	vec3 p = mix(position, position2, interp);   // p = A + (B - A) * interp
+	vec3 n = mix(normal,   normal2,   interp);
+
+	vec4 pm = model * vec4(p, 1.0);              // modelo -> mundo
+	normMundo = mat3(model) * n;
+
+	if(terreno == 1){
+		// levanta o vértice até a altura do morro
+		pm.y = altura(pm.xz);
+		// normal do morro: diferença de altura para os lados (derivada numérica)
+		float e = 0.5;
+		float hx = altura(pm.xz - vec2(e, 0.0)) - altura(pm.xz + vec2(e, 0.0));
+		float hz = altura(pm.xz - vec2(0.0, e)) - altura(pm.xz + vec2(0.0, e));
+		normMundo = normalize(vec3(hx, 2.0 * e, hz));
+	}
+	posMundo = pm.xyz;
+	corVert = cor;
+	uv = vec2(textuv.x, 1.0 - textuv.y);
+
+	gl_Position = projection * view * pm;        // mundo -> câmera -> tela
+}

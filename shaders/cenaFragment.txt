@@ -1,0 +1,152 @@
+#version 330 core
+
+#define MAX_LUZES 12
+
+in vec3 posMundo;
+in vec3 normMundo;
+in vec2 uv;
+in vec3 corVert;
+
+out vec4 out_Color;
+
+// ---- material ----
+uniform sampler2D tex;
+uniform int   temTextura;
+uniform vec3  corBase;      // cor do material (ou do chão)
+uniform float uvEscala;     // repetição da textura (1 = normal)
+uniform int   usaCorVertice;// 1 = cor vem do vértice (árvores, pedras, moeda)
+uniform vec3  emissivo;     // brilho próprio (moeda), somado no final
+uniform float forcaEspecular; // ks: força do reflexo (0 = fosco)
+uniform float expoente;       // n : tamanho do reflexo (alto = ponto pequeno e forte)
+
+// ---- "forma completa" da personagem ----
+// revelacao = 0 -> sem textura/pintura (forma incompleta)
+// revelacao = 1 -> forma completa (texturizada)
+// No meio do caminho, uma linha de luz sobe dos pés até a cabeça.
+uniform float revelacao;
+uniform float alturaMin;    // y (no mundo) dos pés
+uniform float alturaMax;    // y (no mundo) da cabeça
+uniform int   ehChao;       // 1 = chão (desenho procedural, sem textura)
+
+// ---- luzes ----
+uniform int   numLuzes;
+uniform vec3  luzPos[MAX_LUZES];
+uniform vec3  luzCor[MAX_LUZES];
+uniform float luzRaio[MAX_LUZES];
+uniform vec3  luzAmbiente;
+uniform vec3  solDir;       // direção da luz do sol (mundo novo)
+uniform vec3  solCor;       // (0,0,0) no mundo escuro
+
+uniform vec3  camPos;
+uniform vec3  corNevoa;
+uniform float densidadeNevoa;
+
+// ruído simples (para o chão não ficar liso)
+float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float ruido(vec2 p){
+	vec2 i = floor(p), f = fract(p);
+	f = f * f * (3.0 - 2.0 * f);
+	return mix(mix(hash(i), hash(i + vec2(1,0)), f.x),
+	           mix(hash(i + vec2(0,1)), hash(i + vec2(1,1)), f.x), f.y);
+}
+
+// Termo ESPECULAR do Phong: R = reflexo da luz na normal; quanto mais R aponta
+// para a câmera (V), mais forte o brilho. Só existe se a luz bate na frente (N·L > 0).
+float especularPhong(vec3 N, vec3 L, vec3 V){
+	if(dot(N, L) <= 0.0) return 0.0;
+	vec3 R = reflect(-L, N);
+	return forcaEspecular * pow(max(dot(R, V), 0.0), expoente);
+}
+
+void main(void){
+	vec3 N = normalize(normMundo);
+	if(!gl_FrontFacing) N = -N;                       // malha vista por trás
+	vec3 V = normalize(camPos - posMundo);            // direção para a câmera
+
+	// ===================== ILUMINAÇÃO DE PHONG (usa as normais) =====================
+	//   cor = corSuperficie * (AMBIENTE + DIFUSA) + ESPECULAR
+	//   AMBIENTE  : luz que vem de todo lado (não depende da normal)
+	//   DIFUSA    : max(N·L, 0)          -> lado virado para a luz fica claro
+	//   ESPECULAR : ks * max(R·V, 0)^n   -> o "brilho" que reflete para a câmera
+	// N = normal, L = direção até a luz, V = direção até a câmera, R = reflexo de L
+	vec3 luz = luzAmbiente;          // AMBIENTE + DIFUSA (multiplica a cor da superfície)
+	vec3 especular = vec3(0.0);      // ESPECULAR (é somado no final)
+
+	// sol: luz direcional (mesma direção em todo lugar)
+	vec3 Ls = -normalize(solDir);
+	luz       += solCor * max(dot(N, Ls), 0.0);
+	especular += solCor * especularPhong(N, Ls, V);
+
+	// luzes pontuais (orbes, triângulo, luz em volta do ogro)
+	for(int i = 0; i < numLuzes; i++){
+		vec3 L = luzPos[i] - posMundo;
+		float d = length(L);
+		L /= d;
+		float atenuacao = clamp(1.0 - d / luzRaio[i], 0.0, 1.0);
+		atenuacao *= atenuacao;                        // cai suave até o raio
+		luz       += luzCor[i] * atenuacao * max(dot(N, L), 0.0);
+		especular += luzCor[i] * atenuacao * especularPhong(N, L, V);
+	}
+
+	// ---------- cor da superfície ----------
+	vec3 corFinal;
+
+	if(ehChao == 1){
+		vec3 base;
+		if(temTextura == 1){
+			// GRAMA (mundo novo): a foto repetida pelo chão.
+			// A coordenada vem da posição no MUNDO (x, z), não do vértice: assim o
+			// chão pode andar junto com o personagem e a grama fica parada no lugar.
+			base = texture(tex, posMundo.xz * uvEscala).rgb;
+
+			// manchas grandes mais claras/escuras: disfarçam a repetição da foto
+			// (duas camadas de ruído, uma girada, para não formar linhas retas)
+			vec2 q = mat2(0.8, -0.6, 0.6, 0.8) * posMundo.xz;
+			float mancha = ruido(posMundo.xz * 0.045) * 0.6 + ruido(q * 0.11 + 17.0) * 0.4;
+			base *= 0.8 + 0.4 * mancha;
+
+			// combinar com o céu nublado: tira um pouco da cor (fica mais acinzentada) e escurece
+			float cinza = dot(base, vec3(0.299, 0.587, 0.114));
+			base = mix(vec3(cinza), base, 0.75) * 0.85;   // 0.75 = guarda 75% da cor original
+		} else {
+			// PEDRA (mundo escuro): cor + ruído
+			float r = ruido(posMundo.xz * 0.8) * 0.6 + ruido(posMundo.xz * 3.0) * 0.4;
+			base = corBase * (0.75 + 0.5 * r);
+		}
+		corFinal = base * luz;
+	} else {
+		// forma COMPLETA: textura (ogro) ou cor do vértice (árvores, pedras, moeda)
+		vec4 texel = vec4(corBase, 1.0);
+		if(usaCorVertice == 1) texel = vec4(corVert * corBase, 1.0);
+		if(temTextura == 1){
+			texel = texture(tex, uv * uvEscala);
+			if(texel.a < 0.4) discard;                 // partes transparentes da textura
+		}
+		vec3 completa = texel.rgb * luz;
+
+		// forma INCOMPLETA: só "argila" cinza-azulada + contorno brilhante
+		float contorno = pow(1.0 - max(dot(N, V), 0.0), 3.0);
+		vec3 incompleta = vec3(0.55, 0.6, 0.7) * luz + vec3(0.25, 0.45, 1.0) * contorno * 0.6;
+
+		// até onde (em altura) ela já foi revelada
+		float limiar = mix(alturaMin - 0.05, alturaMax + 0.05, revelacao);
+		// revelacao = 1 -> tudo completo, mesmo se a animação subir a cabeça acima da altura medida
+		corFinal = (revelacao >= 1.0 || posMundo.y < limiar) ? completa : incompleta;
+
+		// linha de luz no limite da revelação
+		if(revelacao > 0.0 && revelacao < 1.0){
+			float faixa = 1.0 - smoothstep(0.0, 0.04, abs(posMundo.y - limiar));
+			corFinal += vec3(0.6, 0.9, 1.0) * faixa * 2.0;
+		}
+	}
+
+	corFinal += especular;  // brilho especular do Phong
+	corFinal += emissivo;   // brilho próprio (moeda) — aparece mesmo na sombra
+
+	// ---------- névoa (some no escuro / no céu ao longe) ----------
+	float dist = length(camPos - posMundo);
+	float nevoa = 1.0 - exp(-dist * densidadeNevoa);
+	corFinal = mix(corFinal, corNevoa, clamp(nevoa, 0.0, 1.0));
+
+	out_Color = vec4(corFinal, 1.0);
+}
